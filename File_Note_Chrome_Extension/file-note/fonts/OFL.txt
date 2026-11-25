@@ -6,6 +6,7 @@ Noto Sans JP, Noto Sans KR, Noto Sans SC:
 Noto Sans: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 Noto Sans Symbols, Noto Sans Symbols 2: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
 Noto Emoji: Copyright 2013 Google LLC
+Noto Sans Math: Copyright 2022 Google LLC
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

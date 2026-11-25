@@ -7,7 +7,7 @@ const PDFLib = require('../file-note/vendor/pdf-lib.min.js');
 
 // Characters that the earlier, reduced Japanese font could not show.
 const SAMPLES = {
-  記号: '※①⑳㈱〒♪☆★→⇒○●□■△▽◇～℃№㎡㍻≠≦∞',
+  記号: '※①⑳㈱〒♪☆★→⇒○●□■△▽◇～℃№㎡㍻≠≦∞≒',
   半角カナ・旧字: 'ｱｲｳｴｵ 髙﨑德濵𠮷',
   ギリシャ・キリル・数学: 'αβγΩ ЖЯ ⅠⅡⅫ ∑∫√∈',
   チェック: '✓✔✕✖☐☑☒✗✘',

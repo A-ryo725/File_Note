@@ -3,6 +3,7 @@
 Noto Sans JP（完全版）を土台に、日本語フォントにない文字だけを次のフォントから取り出して 1 つにまとめる。
   Noto Sans（ラテン文字・通貨記号など）→ Noto Sans Symbols 2 / Symbols（✔ ☐ ☑ などの記号）
   → Noto Emoji（白黒の絵文字）→ Noto Sans KR（ハングル）→ Noto Sans SC（簡体字）
+  → Noto Sans Math（≒ ⦅ ⦆ など、ここまでのフォントにない数学記号）
 1 つのフォントにまとめると、文字の書き込み・PDF内の入力欄・保存したPDFがすべて同じフォントで済み、
 日本語と韓国語などが混ざった文でもそのまま扱える。
 
@@ -34,11 +35,12 @@ FALLBACKS = [
     ('notoemoji/NotoEmoji%5Bwght%5D.ttf', 'Noto Emoji'),
     ('notosanskr/NotoSansKR%5Bwght%5D.ttf', 'Noto Sans KR'),
     ('notosanssc/NotoSansSC%5Bwght%5D.ttf', 'Noto Sans SC'),
+    ('notosansmath/NotoSansMath-Regular.ttf', 'Noto Sans Math'),
 ]
 # Joiners and selectors that emoji sequences need, even though other fonts list some of them.
 EMOJI_SEQUENCE_CODES = {0x200D, 0xFE0E, 0xFE0F, 0x20E3} | set(range(0x1F3FB, 0x1F400)) | set(range(0xE0020, 0xE0080))
 # Tables that are not merged: vertical metrics and font-variation leftovers the app does not use.
-DROP = ['BASE', 'STAT', 'vhea', 'vmtx', 'VORG', 'meta', 'DSIG', 'MVAR', 'HVAR', 'VVAR', 'avar', 'fvar', 'gvar', 'cvar']
+DROP = ['BASE', 'MATH', 'STAT', 'vhea', 'vmtx', 'VORG', 'meta', 'DSIG', 'MVAR', 'HVAR', 'VVAR', 'avar', 'fvar', 'gvar', 'cvar']
 
 
 def fetch(path):
@@ -116,7 +118,7 @@ def main():
     names.setName(' / '.join(copyrights), 0, 3, 1, 0x409)
     names.setName(
         'Built for File Note from Noto Sans JP, Noto Sans, Noto Sans Symbols 2, Noto Sans Symbols, Noto Emoji, '
-        'Noto Sans KR and Noto Sans SC (SIL Open Font License 1.1).',
+        'Noto Sans KR, Noto Sans SC and Noto Sans Math (SIL Open Font License 1.1).',
         10, 3, 1, 0x409,
     )
     merged.save(OUT)
