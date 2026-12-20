@@ -112,7 +112,16 @@ export class PageSidebar {
     this.signature = '';
     this.pending.clear();
   }
-  invalidate() {
+  invalidate(pageId = null) {
+    if (pageId) {
+      const card = this.cards.get(pageId);
+      if (card) {
+        card.dataset.ready = '';
+        if (this.visible.has(pageId)) this.pending.add(pageId);
+      }
+      this.pump();
+      return;
+    }
     this.epoch++;
     for (const card of this.cards.values()) card.dataset.ready = '';
     for (const id of this.visible) this.pending.add(id);
@@ -229,7 +238,8 @@ export class PageSidebar {
           // Thumbnail heights change once real page sizes are known, which shifts the cards below.
           if (Date.now() < this.followUntil) this.reveal(this.cards.get(this.state().pages[this.state().current]?.id));
         } catch (e) {
-          if (epoch === this.epoch && e.name !== 'RenderingCancelledException') card.title += ' — プレビューを表示できませんでした';
+          const suffix = ' — プレビューを表示できませんでした';
+          if (epoch === this.epoch && e.name !== 'RenderingCancelledException' && !card.title.endsWith(suffix)) card.title += suffix;
         }
       }
     } finally {

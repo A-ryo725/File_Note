@@ -2,6 +2,19 @@
 
 ## 未リリース
 
+- 不具合修正・パフォーマンス改善・コード整理
+  - 画面幅 950px 以下でステータス表示が消える不具合を修正（`editor.css`）
+  - Web版 CSP（`style-src 'self'`）との衝突を解消するため、画像リサイズハンドルのカーソル指定をインライン `style` から CSS へ移動（`editor.js`・`editor.css`）
+  - 複数選択の解除漏れを防ぐため選択状態の変更を `setSelection()` に統一し、ジェスチャーキャンセル時の未定義参照やフォーム項目の欠損による保存失敗を防止（`editor.js`・`pages.js`）
+  - 「選択・移動」ツールで書き込みを選択したとき、ページ一覧を保ったまま下に設定・選択パネルを表示するよう改善（`editor.js`・`editor.css`）
+  - フォント読み込みの HTTP エラー確認と失敗時の再試行に対応（`editor.js`）
+  - ドラッグ・手書き中の SVG 描画を差分更新に変更し、単一ページ編集時のサムネイル再描画を対象ページのみに限定（`editor.js`・`sidebar.js`）
+  - 同一画像の複製配置時に PDF へ重複埋め込みされないようキャッシュを追加し、チェックボックス／ラジオのみのフォーム編集時はフォント埋め込みを省略（`export.js`・`pages.js`）
+  - `.filenote` の保存・読み込み・検証を `file-note/project.js` へ分離し、Base64 デコード高速化と保存時のエラー通知・ロックを追加。`hasAlpha`・`encodeImage` の重複を `compress.js` に統合
+  - `compress.js`（`Subtype` の `lookup` 統一、`bitmap.close()` の `finally` 化）、`popup.js`（`import` 先頭移動・連打防止）、`sidebar.js`（エラー文言の重複追記防止）、`editor.css`（未使用セレクタ削除）を整理
+  - 変更したファイル：新規 `file-note/project.js`、`file-note/editor.js`、`file-note/editor.css`、`file-note/pages.js`、`file-note/export.js`、`file-note/compress.js`、`file-note/sidebar.js`、`file-note/popup.js`
+  - 確認：ESLint（エラー・警告なし）、Playwright 全39テスト合格
+
 - 修正：「≒」がPDFで空白・□になる問題（文字ツール・PDF内の入力欄・保存したPDF）
   - 原因：同梱フォントの土台の Noto Sans JP（Google Fonts版）にも、予備のフォントにも「≒」が入っていなかった。日本語の文字コード（Shift_JIS）にある文字で欠けていたのは「≒」「⦅」「⦆」の3つ
   - 対応：予備のフォントの最後に Noto Sans Math を追加し、ここまでのフォントにない数学記号（≒ ⦅ ⦆ など2,188文字）を補った。もとからある文字の形・幅は変わらない（全49,591文字を比較して確認）

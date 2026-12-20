@@ -1,5 +1,7 @@
 import * as pdfjs from './vendor/pdf.min.mjs';
 import { buildPdf } from './export.js';
+import { encodeImage } from './compress.js';
+import { serializeProject, parseProject } from './project.js';
 import { consumePdf } from './transfer.js';
 import { PageSidebar } from './sidebar.js';
 import { pickPhoto, pickPdf } from './pickers.js';
@@ -33,7 +35,6 @@ const toolColors = {
   arrow: '#e15244',
 };
 const shareLineColor = ['line', 'pen', 'rect', 'ellipse', 'arrow'];
-const twoPointShapes = ['line', 'highlight', 'rect', 'ellipse', 'arrow'];
 const noteLabels = {
   text: '文字',
   image: '写真',
@@ -136,14 +137,14 @@ function updateHistoryButtons() {
   $('undo').disabled = busy || historyIndex <= 0;
   $('redo').disabled = busy || historyIndex >= history.length - 1;
 }
-function record() {
+function record(allPages = false) {
   history = history.slice(0, historyIndex + 1);
   history.push(snapshot());
   if (history.length > 41) history.shift();
   historyIndex = history.length - 1;
   dirty = true;
   updateHistoryButtons();
-  pageSidebar.invalidate();
+  pageSidebar.invalidate(allPages ? null : pageOrder[pageIndex]?.id);
 }
 async function restore(delta) {
   if (busy || !pdf || gesture) return;
@@ -157,7 +158,7 @@ async function restore(delta) {
   ({ annotations, formValues, pageOrder } = state);
   const current = pageOrder.findIndex((p) => p.id === active);
   pageIndex = current < 0 ? Math.min(state.pageIndex, pageOrder.length - 1) : current;
-  selected = null;
+  setSelection([]);
   dirty = true;
   if (oldOrder !== layout()) {
     dimensions = [];
@@ -173,11 +174,10 @@ async function restore(delta) {
 }
 function setTool(value) {
   tool = value;
-  selected = null;
+  setSelection([]);
   document.querySelectorAll('button[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === value));
   for (const view of views.values()) view.overlay.dataset.tool = value;
   if (toolColors[value]) $('color').value = toolColors[value];
-  $('fillRow').hidden = value !== 'rect' && value !== 'ellipse';
   $('toolHint').textContent = {
     select: 'ドラッグで範囲選択。Shift+クリックで追加選択',
     text: 'クリックで文字を配置',
@@ -189,8 +189,6 @@ function setTool(value) {
     arrow: 'ドラッグ中にShiftキーで水平・垂直。Shift+ドラッグで書き込みを範囲選択',
   }[value];
   draw();
-  $('sidebar').classList.toggle('select-mode', value === 'select');
-  $('pageSidebar').hidden = value !== 'select';
   pageSidebar.sync();
 }
 function svg(tag, attrs = {}, text) {
@@ -220,102 +218,84 @@ function bounds(o) {
     h: Math.max(...ys) - Math.min(...ys) + o.width,
   };
 }
-function drawPage(view) {
-  const overlay = view.overlay,
-    index = view.index;
-  overlay.replaceChildren();
-  if (!pdf || !view.ready) return;
-  for (const o of annotations[index] || []) {
-    const g = svg('g', { 'data-id': o.id });
-    if (o.type === 'text') {
-      const b = bounds(o);
-      g.append(svg('rect', { x: b.x, y: b.y, width: b.w, height: b.h, fill: 'transparent' }));
-      const txt = svg('text', {
-        x: o.x,
-        y: o.y + o.size,
-        fill: o.color,
-        'font-family': 'NoteJP, sans-serif',
-        'font-size': o.size,
-        'xml:space': 'preserve',
-      });
-      o.text.split('\n').forEach((line, i) => txt.append(svg('tspan', { x: o.x, y: o.y + o.size + i * o.size * 1.35 }, line)));
-      g.append(txt);
-    } else if (o.type === 'image') g.append(svg('image', { x: o.x, y: o.y, width: o.w, height: o.h, href: o.data }));
-    else if (o.type === 'rect' || o.type === 'ellipse') {
-      const r = rectOf(o);
-      const shape = (attrs) =>
-        o.type === 'ellipse'
-          ? svg('ellipse', { cx: r.x + r.w / 2, cy: r.y + r.h / 2, rx: r.w / 2, ry: r.h / 2, ...attrs })
-          : svg('rect', { x: r.x, y: r.y, width: r.w, height: r.h, ...attrs });
-      g.append(shape({ fill: o.fill ? o.color : 'none', stroke: o.color, 'stroke-width': o.width, 'stroke-linejoin': 'round' }));
-      g.append(
-        shape({
-          fill: 'transparent',
-          stroke: 'transparent',
-          'stroke-width': Math.max(o.width, 12 / scale),
-          'pointer-events': o.fill ? 'all' : 'stroke',
-        }),
-      );
-    } else {
-      const points = o.points.map((p) => `${p.x},${p.y}`).join(' ');
+function renderNoteGroup(o) {
+  const g = svg('g', { 'data-id': o.id });
+  if (o.type === 'text') {
+    const b = bounds(o);
+    g.append(svg('rect', { x: b.x, y: b.y, width: b.w, height: b.h, fill: 'transparent' }));
+    const txt = svg('text', {
+      x: o.x,
+      y: o.y + o.size,
+      fill: o.color,
+      'font-family': 'NoteJP, sans-serif',
+      'font-size': o.size,
+      'xml:space': 'preserve',
+    });
+    o.text.split('\n').forEach((line, i) => txt.append(svg('tspan', { x: o.x, y: o.y + o.size + i * o.size * 1.35 }, line)));
+    g.append(txt);
+  } else if (o.type === 'image') g.append(svg('image', { x: o.x, y: o.y, width: o.w, height: o.h, href: o.data }));
+  else if (o.type === 'rect' || o.type === 'ellipse') {
+    const r = rectOf(o);
+    const shape = (attrs) =>
+      o.type === 'ellipse'
+        ? svg('ellipse', { cx: r.x + r.w / 2, cy: r.y + r.h / 2, rx: r.w / 2, ry: r.h / 2, ...attrs })
+        : svg('rect', { x: r.x, y: r.y, width: r.w, height: r.h, ...attrs });
+    g.append(shape({ fill: o.fill ? o.color : 'none', stroke: o.color, 'stroke-width': o.width, 'stroke-linejoin': 'round' }));
+    g.append(
+      shape({
+        fill: 'transparent',
+        stroke: 'transparent',
+        'stroke-width': Math.max(o.width, 12 / scale),
+        'pointer-events': o.fill ? 'all' : 'stroke',
+      }),
+    );
+  } else {
+    const points = o.points.map((p) => `${p.x},${p.y}`).join(' ');
+    g.append(
+      svg('polyline', {
+        points,
+        fill: 'none',
+        stroke: o.color,
+        'stroke-width': o.width,
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        opacity: o.type === 'highlight' ? 0.3 : 1,
+      }),
+    );
+    if (o.type === 'arrow') {
+      const tips = arrowTips(o),
+        end = o.points[1];
       g.append(
         svg('polyline', {
-          points,
+          points: `${tips[0].x},${tips[0].y} ${end.x},${end.y} ${tips[1].x},${tips[1].y}`,
           fill: 'none',
           stroke: o.color,
           'stroke-width': o.width,
           'stroke-linecap': 'round',
           'stroke-linejoin': 'round',
-          opacity: o.type === 'highlight' ? 0.3 : 1,
-        }),
-      );
-      if (o.type === 'arrow') {
-        const tips = arrowTips(o),
-          end = o.points[1];
-        g.append(
-          svg('polyline', {
-            points: `${tips[0].x},${tips[0].y} ${end.x},${end.y} ${tips[1].x},${tips[1].y}`,
-            fill: 'none',
-            stroke: o.color,
-            'stroke-width': o.width,
-            'stroke-linecap': 'round',
-            'stroke-linejoin': 'round',
-          }),
-        );
-      }
-      g.append(
-        svg('polyline', {
-          points,
-          fill: 'none',
-          stroke: 'transparent',
-          'stroke-width': Math.max(o.width, 12 / scale),
-          'pointer-events': 'stroke',
         }),
       );
     }
-    overlay.append(g);
-  }
-  const ids = index === pageIndex ? selection() : [];
-  const chosen = (annotations[index] || []).filter((o) => ids.includes(o.id));
-  if (gesture?.kind === 'marquee' && index === pageIndex) {
-    const r = marqueeRect(gesture);
-    overlay.append(
-      svg('rect', {
-        x: r.x,
-        y: r.y,
-        width: r.w,
-        height: r.h,
-        fill: '#245de914',
-        stroke: '#245de9',
-        'stroke-width': 1 / scale,
-        'pointer-events': 'none',
+    g.append(
+      svg('polyline', {
+        points,
+        fill: 'none',
+        stroke: 'transparent',
+        'stroke-width': Math.max(o.width, 12 / scale),
+        'pointer-events': 'stroke',
       }),
     );
   }
+  return g;
+}
+function renderSelectionChrome(target, chosen) {
+  target.querySelector('[data-chrome]')?.remove();
+  if (!chosen.length) return;
+  const chrome = svg('g', { 'data-chrome': '' });
   for (const obj of chosen) {
     const b = bounds(obj),
       pad = 4 / scale;
-    overlay.append(
+    chrome.append(
       svg('rect', {
         x: b.x - pad,
         y: b.y - pad,
@@ -329,7 +309,7 @@ function drawPage(view) {
       }),
     );
     if (obj.type === 'image' && chosen.length === 1)
-      overlay.append(
+      chrome.append(
         svg('rect', {
           x: b.x + b.w - 5 / scale,
           y: b.y + b.h - 5 / scale,
@@ -337,25 +317,85 @@ function drawPage(view) {
           height: 10 / scale,
           fill: '#245de9',
           'data-resize': obj.id,
-          style: 'cursor:nwse-resize',
         }),
       );
   }
+  target.append(chrome);
+}
+function renderMarquee(target, g) {
+  let rect = target.querySelector('[data-marquee]');
+  if (!g || g.kind !== 'marquee') {
+    rect?.remove();
+    return;
+  }
+  const r = marqueeRect(g);
+  if (!rect) {
+    rect = svg('rect', {
+      'data-marquee': '',
+      fill: '#245de914',
+      stroke: '#245de9',
+      'stroke-width': 1 / scale,
+      'pointer-events': 'none',
+    });
+    target.append(rect);
+  }
+  rect.setAttribute('x', r.x);
+  rect.setAttribute('y', r.y);
+  rect.setAttribute('width', r.w);
+  rect.setAttribute('height', r.h);
+}
+function drawPage(view) {
+  const overlay = view.overlay,
+    index = view.index;
+  overlay.replaceChildren();
+  if (!pdf || !view.ready) return;
+  for (const o of annotations[index] || []) overlay.append(renderNoteGroup(o));
+  if (gesture?.kind === 'marquee' && index === pageIndex) renderMarquee(overlay, gesture);
+  const ids = index === pageIndex ? selection() : [];
+  const chosen = (annotations[index] || []).filter((o) => ids.includes(o.id));
+  renderSelectionChrome(overlay, chosen);
 }
 function draw() {
   for (const view of views.values()) drawPage(view);
   syncSelection();
 }
-// While dragging only the active page changes, so skip the others.
-function drawActive() {
+// While dragging, update only the affected SVG nodes instead of rebuilding the whole overlay.
+function drawActive(updatedNotes = null) {
   const view = views.get(pageIndex);
-  if (view) drawPage(view);
+  if (!view || !pdf || !view.ready) return;
+  if (gesture?.kind === 'marquee') {
+    renderMarquee(view.overlay, gesture);
+    return;
+  }
+  if (!updatedNotes) {
+    drawPage(view);
+    return;
+  }
+  for (const o of updatedNotes) {
+    const existing = view.overlay.querySelector(`g[data-id="${CSS.escape(o.id)}"]`);
+    if (existing && o.type === 'pen' && gesture?.kind === 'draw') {
+      const points = o.points.map((p) => `${p.x},${p.y}`).join(' ');
+      for (const line of existing.querySelectorAll('polyline')) line.setAttribute('points', points);
+    } else if (existing) {
+      existing.replaceWith(renderNoteGroup(o));
+    } else {
+      view.overlay.append(renderNoteGroup(o));
+    }
+  }
+  const ids = selection();
+  renderSelectionChrome(
+    view.overlay,
+    objects().filter((o) => ids.includes(o.id)),
+  );
 }
 function syncSelection() {
   const chosen = selectedNotes(),
     o = chosen.length === 1 ? chosen[0] : null;
-  $('settingsPanel').hidden = tool === 'select';
-  $('fillRow').hidden = tool !== 'rect' && tool !== 'ellipse';
+  const selectMode = tool === 'select';
+  $('sidebar').classList.toggle('select-mode', selectMode);
+  $('pageSidebar').hidden = !selectMode;
+  $('settingsPanel').hidden = selectMode && !chosen.length;
+  $('fillRow').hidden = tool !== 'rect' && tool !== 'ellipse' && o?.type !== 'rect' && o?.type !== 'ellipse';
   $('delete').disabled = !chosen.length || busy;
   $('editText').disabled = !o || o.type !== 'text' || busy;
   const info = $('selectionInfo');
@@ -489,13 +529,15 @@ function bindOverlay(surface, index) {
         dx,
         dy,
       );
+      const moved = [];
       for (const item of gesture.items) {
         const o = objects().find((x) => x.id === item.id);
         if (!o) continue;
         Object.assign(o, cloneNotes([item.original])[0]);
         translate(o, mx, my);
+        moved.push(o);
       }
-      drawActive();
+      drawActive(moved);
       return;
     }
     const o = objects().find((x) => x.id === gesture.id);
@@ -533,7 +575,7 @@ function bindOverlay(surface, index) {
       }
       o.points[1] = p;
     }
-    drawActive();
+    drawActive([o]);
   });
   function finishGesture(event, cancel = false) {
     if (!gesture || event.pointerId !== gesture.pointer) return;
@@ -547,16 +589,14 @@ function bindOverlay(surface, index) {
     if (cancel) {
       if (g.kind === 'draw') annotations[pageIndex] = objects().filter((o) => o.id !== g.id);
       else if (g.kind === 'move')
-        for (const item of g.items)
-          Object.assign(
-            objects().find((o) => o.id === item.id),
-            item.original,
-          );
-      else
-        Object.assign(
-          objects().find((o) => o.id === g.id),
-          g.original,
-        );
+        for (const item of g.items) {
+          const target = objects().find((o) => o.id === item.id);
+          if (target) Object.assign(target, item.original);
+        }
+      else {
+        const target = objects().find((o) => o.id === g.id);
+        if (target) Object.assign(target, g.original);
+      }
     } else if (g.moved) {
       const o = objects().find((o) => o.id === g.id);
       if (g.kind === 'draw' && o?.type === 'pen') o.points = simplify(o.points, 0.15);
@@ -575,7 +615,7 @@ function bindOverlay(surface, index) {
     const id = e.target.closest('[data-id]')?.getAttribute('data-id'),
       o = objects().find((o) => o.id === id);
     if (o?.type === 'text') {
-      selected = id;
+      setSelection([id]);
       showText(null, o);
     }
   });
@@ -627,7 +667,7 @@ $('textDialog').addEventListener('close', () => {
   }
   record();
   setTool('select');
-  selected = o.id;
+  setSelection([o.id]);
   draw();
   textTarget = null;
   status('文字を追加しました。ドラッグで位置を調整できます。');
@@ -635,12 +675,25 @@ $('textDialog').addEventListener('close', () => {
 });
 // The font file is loaded only when it is needed: for saving, or for checking typed characters.
 const loadFontBytes = () =>
-  (fontPromise ||= fetch(new URL('./fonts/FileNoteSans-Regular.ttf', import.meta.url)).then((r) => r.arrayBuffer()));
+  (fontPromise ||= fetch(new URL('./fonts/FileNoteSans-Regular.ttf', import.meta.url))
+    .then((r) => {
+      if (!r.ok) throw new Error(`フォントを読み込めませんでした（HTTP ${r.status}）`);
+      return r.arrayBuffer();
+    })
+    .catch((e) => {
+      fontPromise = null;
+      throw e;
+    }));
 let fontCoverage = null;
 // Characters the bundled font lacks would come out as blanks or boxes in the saved PDF: say so right away.
 async function warnUnsupported(text) {
   try {
-    fontCoverage ||= loadFontBytes().then((bytes) => globalThis.fontkit.create(new Uint8Array(bytes)));
+    fontCoverage ||= loadFontBytes()
+      .then((bytes) => globalThis.fontkit.create(new Uint8Array(bytes)))
+      .catch((e) => {
+        fontCoverage = null;
+        throw e;
+      });
     const font = await fontCoverage;
     const missing = [...new Set(text)].filter((ch) => !/[\s\p{Cc}]/u.test(ch) && !font.hasGlyphForCodePoint(ch.codePointAt(0)));
     if (missing.length) status(`次の文字はPDFで表示できません（空白や□になります）：${missing.slice(0, 10).join(' ')}`, true);
@@ -805,7 +858,7 @@ function activatePage(index) {
   if (!view) return;
   const changed = index !== pageIndex;
   pageIndex = index;
-  if (changed) selected = null;
+  if (changed) setSelection([]);
   for (const id of ['pageWrap', 'pdfCanvas', 'overlay', 'formLayer']) $(id)?.removeAttribute('id');
   view.root.id = 'pageWrap';
   view.canvas.id = 'pdfCanvas';
@@ -1017,7 +1070,7 @@ $('workspace').addEventListener('keydown', (event) => {
 $('viewMode').onchange = async () => {
   if (busy || !pdf) return;
   viewMode = $('viewMode').value;
-  selected = null;
+  setSelection([]);
   await render();
 };
 async function prepareSource(bytes, name) {
@@ -1097,7 +1150,7 @@ async function loadBundle(files, name, pages = null, restored = null, restoredFo
     annotations = Array.from({ length: pageOrder.length }, (_, i) => clone(restored?.[i] || []));
     dimensions = [];
     pageIndex = 0;
-    selected = null;
+    setSelection([]);
     scale = 1;
     dirty = false;
     initialFormValues = Object.fromEntries(
@@ -1185,10 +1238,10 @@ async function appendFiles(files) {
     pageOrder.splice(position, 0, ...added);
     annotations.splice(position, 0, ...added.map(() => []));
     pageIndex = position;
-    selected = null;
+    setSelection([]);
     dimensions = [];
     committed = true;
-    record();
+    record(true);
     await render();
     status(`${files.length}個のPDFから${added.length}ページを追加しました。「戻す」で取り消せます。`);
   } catch (e) {
@@ -1216,9 +1269,9 @@ async function moveCurrentPage(target) {
   pageOrder.splice(target, 0, page);
   annotations.splice(target, 0, notes);
   pageIndex = target;
-  selected = null;
+  setSelection([]);
   dimensions = [];
-  record();
+  record(true);
   await render();
   status(`${from + 1}ページを${target + 1}ページへ移動しました。`);
 }
@@ -1229,9 +1282,9 @@ async function deletePageAt(index) {
   pageOrder.splice(pageIndex, 1);
   annotations.splice(pageIndex, 1);
   pageIndex = Math.min(pageIndex, pageOrder.length - 1);
-  selected = null;
+  setSelection([]);
   dimensions = [];
-  record();
+  record(true);
   await render();
   status(`${removed}ページを削除しました。「戻す」で復元できます。`);
 }
@@ -1243,9 +1296,9 @@ async function rotateCurrentPage() {
   }
   const entry = pageOrder[pageIndex];
   entry.rotate = ((entry.rotate || 0) + 90) % 360;
-  selected = null;
+  setSelection([]);
   dimensions = [];
-  record();
+  record(true);
   await render();
   status(`${pageIndex + 1}ページを右に90度回転しました。「戻す」で取り消せます。`);
 }
@@ -1265,10 +1318,10 @@ async function insertBlankPage() {
     sources.push(prepared);
     annotations.splice(position, 0, []);
     pageIndex = position;
-    selected = null;
+    setSelection([]);
     dimensions = [];
     committed = true;
-    record();
+    record(true);
     await render();
     status(`${position}ページの後ろに白紙ページを追加しました。「戻す」で取り消せます。`);
   } catch (e) {
@@ -1321,14 +1374,14 @@ document.querySelectorAll('button[data-tool]').forEach(
 $('prev').onclick = async () => {
   if (!busy && pageIndex > 0) {
     pageIndex--;
-    selected = null;
+    setSelection([]);
     await render();
   }
 };
 $('next').onclick = async () => {
   if (!busy && pdf && pageIndex < pageOrder.length - 1) {
     pageIndex++;
-    selected = null;
+    setSelection([]);
     await render();
   }
 };
@@ -1387,19 +1440,6 @@ $('photo').onclick = async () => {
   if (file === undefined) $('imageInput').click();
   else if (file) await addImages([file]);
 };
-function hasAlpha(canvas) {
-  const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-  for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return true;
-  return false;
-}
-// Photos become JPEG; PNG is kept for transparency and for flat graphics that PNG compresses well.
-function encodeImage(canvas, type) {
-  if (type === 'image/jpeg') return canvas.toDataURL('image/jpeg', 0.9);
-  const png = canvas.toDataURL('image/png');
-  if (hasAlpha(canvas)) return png;
-  const jpeg = canvas.toDataURL('image/jpeg', 0.9);
-  return jpeg.length < png.length * 0.5 ? jpeg : png;
-}
 async function addImages(files, pasted = false) {
   if (!files.length || !pdf || busy) return;
   if (files.some((file) => file.size > 30 * 1024 * 1024)) {
@@ -1436,7 +1476,7 @@ async function addImages(files, pasted = false) {
     objects().push(...prepared);
     record();
     setTool('select');
-    selected = prepared.at(-1).id;
+    setSelection([prepared.at(-1).id]);
     draw();
     status(
       pasted
@@ -1498,7 +1538,7 @@ function nudgeSelected(dx, dy) {
   if (nudge.id === key && now - nudge.time < 600 && historyIndex === history.length - 1) {
     history[historyIndex] = snapshot();
     dirty = true;
-    pageSidebar.invalidate();
+    pageSidebar.invalidate(pageOrder[pageIndex]?.id);
   } else record();
   nudge = { id: key, time: now };
   draw();
@@ -1560,130 +1600,28 @@ $('save').onclick = async () => {
     draw();
   }
 };
-function toBase64(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
-  return btoa(s);
-}
-function fromBase64(s) {
-  const raw = atob(s);
-  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
-}
 $('projectSave').onclick = () => {
   if (!pdf || busy) return;
-  // Save only sources still present in the document, remapping their indices.
-  const used = [...new Set(pageOrder.map((p) => p.source))].sort((a, b) => a - b),
-    map = new Map(used.map((id, i) => [id, i]));
-  const values = Object.fromEntries(
-    Object.entries(formValues)
-      .filter(([key]) => map.has(Number(key.slice(0, key.indexOf(':')))))
-      .map(([key, value]) => {
-        const colon = key.indexOf(':');
-        return [`${map.get(Number(key.slice(0, colon)))}:${key.slice(colon + 1)}`, value];
-      }),
-  );
-  const payload = {
-    format: 'file-note',
-    version: 2,
-    filename,
-    sources: used.map((i) => ({ filename: sources[i].name, pdf: toBase64(sources[i].bytes) })),
-    pages: pageOrder.map((p) => ({ ...p, source: map.get(p.source) })),
-    annotations,
-    formValues: values,
-  };
-  download(JSON.stringify(payload), filename.replace(/\.pdf$/i, '') + '.filenote', 'application/json');
-  dirty = false;
-  status('編集データを保存しました。文字や写真の配置を、後から再編集できます。');
+  setBusy(true, '編集データを保存しています…');
+  try {
+    const json = serializeProject({ filename, sources, pageOrder, annotations, formValues });
+    download(json, filename.replace(/\.pdf$/i, '') + '.filenote', 'application/json');
+    dirty = false;
+    status('編集データを保存しました。文字や写真の配置を、後から再編集できます。');
+  } catch (e) {
+    status('編集データを保存できませんでした：' + e.message, true);
+  } finally {
+    setBusy(false);
+  }
 };
-function validateProject(p) {
-  if (p?.format !== 'file-note' || ![1, 2].includes(p.version) || typeof p.filename !== 'string' || !Array.isArray(p.annotations))
-    throw new Error('File Noteの編集データではありません。');
-  if (p.version === 1 && typeof p.pdf !== 'string') throw new Error('PDFデータが不正です。');
-  if (p.version === 2) {
-    if (
-      !Array.isArray(p.sources) ||
-      !p.sources.length ||
-      p.sources.some((s) => typeof s?.filename !== 'string' || typeof s.pdf !== 'string')
-    )
-      throw new Error('連結PDFデータが不正です。');
-    if (
-      !Array.isArray(p.pages) ||
-      !p.pages.length ||
-      p.pages.length !== p.annotations.length ||
-      new Set(p.pages.map((page) => page?.id)).size !== p.pages.length ||
-      p.pages.some(
-        (page) =>
-          typeof page?.id !== 'string' ||
-          (page.rotate !== undefined && ![0, 90, 180, 270].includes(page.rotate)) ||
-          !Number.isInteger(page.source) ||
-          page.source < 0 ||
-          page.source >= p.sources.length ||
-          !Number.isInteger(page.page) ||
-          page.page < 0,
-      )
-    )
-      throw new Error('ページデータが不正です。');
-    const pairs = p.pages.map((page) => `${page.source}:${page.page}`);
-    if (new Set(pairs).size !== pairs.length) throw new Error('ページデータが重複しています。');
-  }
-  if (
-    p.formValues !== undefined &&
-    (p.formValues === null ||
-      typeof p.formValues !== 'object' ||
-      Array.isArray(p.formValues) ||
-      Object.entries(p.formValues).some(([name, value]) => name.length > 10000 || typeof value !== 'string' || value.length > 1000000))
-  )
-    throw new Error('入力欄データが不正です。');
-  let count = 0;
-  for (const list of p.annotations) {
-    if (!Array.isArray(list)) throw new Error('書き込みデータが不正です。');
-    for (const o of list) {
-      if (++count > 20000 || typeof o?.id !== 'string' || !['text', 'image', 'pen', ...twoPointShapes].includes(o.type))
-        throw new Error('書き込みデータが不正です。');
-      if (o.type !== 'image' && !/^#[0-9a-f]{6}$/i.test(o.color)) throw new Error('色データが不正です。');
-      const finite = (...values) => values.every((v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1000000);
-      if (o.type === 'text' && (!finite(o.x, o.y, o.size) || o.size <= 0 || typeof o.text !== 'string' || o.text.length > 10000))
-        throw new Error('文字データが不正です。');
-      if (
-        o.type === 'image' &&
-        (!finite(o.x, o.y, o.w, o.h) ||
-          o.w <= 0 ||
-          o.h <= 0 ||
-          typeof o.data !== 'string' ||
-          !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(o.data))
-      )
-        throw new Error('画像データが不正です。');
-      if (
-        o.points &&
-        (!finite(o.width) ||
-          o.width <= 0 ||
-          !Array.isArray(o.points) ||
-          o.points.length > 100000 ||
-          o.points.some((pt) => !finite(pt.x, pt.y)))
-      )
-        throw new Error('線データが不正です。');
-      if ((o.type === 'pen' || twoPointShapes.includes(o.type)) && (!Array.isArray(o.points) || o.points.length < 2))
-        throw new Error('線データが不正です。');
-    }
-  }
-}
 async function openProject(file) {
   if (!file || busy) return;
   setBusy(true, '編集データを読み込んでいます…');
   try {
-    if (file.size > 350 * 1024 * 1024) throw new Error('編集データが大きすぎます。');
-    const p = JSON.parse(await file.text());
-    validateProject(p);
+    const p = await parseProject(file);
     setBusy(false);
-    if (p.version === 1) await loadPdf(fromBase64(p.pdf), p.filename, p.annotations, p.formValues || {});
-    else
-      await loadBundle(
-        p.sources.map((s) => ({ bytes: fromBase64(s.pdf), name: s.filename })),
-        p.filename,
-        p.pages,
-        p.annotations,
-        p.formValues || {},
-      );
+    if (p.version === 1) await loadPdf(p.bytes, p.filename, p.annotations, p.formValues);
+    else await loadBundle(p.sources, p.filename, p.pages, p.annotations, p.formValues);
   } catch (e) {
     setBusy(false);
     status('編集データを開けませんでした：' + e.message, true);
@@ -1721,7 +1659,7 @@ document.addEventListener('keydown', (e) => {
       e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0,
     );
   } else if (e.key === 'Escape') {
-    selected = null;
+    setSelection([]);
     setTool('select');
   }
 });
@@ -1749,7 +1687,7 @@ const pageSidebar = new PageSidebar({
   navigate: async (index) => {
     if (busy || index < 0) return;
     pageIndex = index;
-    selected = null;
+    setSelection([]);
     await render();
   },
   move: async (from, target) => {

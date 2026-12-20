@@ -1,3 +1,4 @@
+import { queuePdf, consumePdf } from './transfer.js';
 const current = document.getElementById('current');
 const message = document.getElementById('message');
 let source = null;
@@ -36,7 +37,8 @@ document.getElementById('localPdf').onchange = async () => {
   }
 };
 current.onclick = async () => {
-  if (!source) return;
+  if (!source || current.disabled) return;
+  current.disabled = true;
   try {
     if (source.protocol === 'file:') {
       if (!(await chrome.extension.isAllowedFileSchemeAccess())) {
@@ -54,6 +56,7 @@ current.onclick = async () => {
     window.close();
   } catch (e) {
     message.textContent = '開けませんでした。「パソコン内のファイルを選ぶ」を使ってください。';
+  } finally {
+    current.disabled = false;
   }
 };
-import { queuePdf, consumePdf } from './transfer.js';

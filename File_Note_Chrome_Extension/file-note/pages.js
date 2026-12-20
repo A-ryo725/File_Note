@@ -34,16 +34,23 @@ export async function assemblePdf({ sources, pages, formValues = {}, fontBytes }
     const form = doc.getForm();
     const values = Object.entries(formValues).filter(([key]) => key.startsWith(`${sourceIndex}:`));
     if (values.length) {
-      doc.registerFontkit(globalThis.fontkit);
-      const font = await doc.embedFont(fontBytes, { subset: false });
-      const usedGlyphs = trackGlyphs(font);
+      let font = null,
+        usedGlyphs = null;
+      const ensureFont = async () => {
+        if (!font) {
+          doc.registerFontkit(globalThis.fontkit);
+          font = await doc.embedFont(fontBytes, { subset: false });
+          usedGlyphs = trackGlyphs(font);
+        }
+        return font;
+      };
       for (const [key, value] of values) {
-        const field = form.getField(key.slice(key.indexOf(':') + 1));
-        if (field.isReadOnly()) continue;
+        const field = form.getFieldMaybe(key.slice(key.indexOf(':') + 1));
+        if (!field || field.isReadOnly()) continue;
         try {
           if (field instanceof PDFTextField) {
             field.setText(value);
-            field.updateAppearances(font, textFieldAppearance);
+            field.updateAppearances(await ensureFont(), textFieldAppearance);
           } else if (field instanceof PDFCheckBox) {
             if (value === 'true') field.check();
             else field.uncheck();
@@ -55,16 +62,18 @@ export async function assemblePdf({ sources, pages, formValues = {}, fontBytes }
             const option = value ? dropdownOptionOf(field, value) : undefined;
             if (option !== undefined) field.select(option);
             else field.clear();
-            field.updateAppearances(font);
+            field.updateAppearances(await ensureFont());
           }
         } catch (e) {
           // One unusual widget must not make the whole save fail.
           console.warn(`フォーム項目「${field.getName()}」を更新できませんでした：`, e);
         }
       }
-      // Keep only the glyphs the new appearances draw: the whole font is 8 MB compressed.
-      await doc.flush();
-      pruneEmbeddedFont(doc, font, fontBytes, usedGlyphs);
+      if (font) {
+        // Keep only the glyphs the new appearances draw: the whole font is 8 MB compressed.
+        await doc.flush();
+        pruneEmbeddedFont(doc, font, fontBytes, usedGlyphs);
+      }
     }
     if (sourceIndex === 0) {
       for (const field of form.acroForm.getFields()) {
