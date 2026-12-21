@@ -12,7 +12,8 @@
   - 同一画像の複製配置時に PDF へ重複埋め込みされないようキャッシュを追加し、チェックボックス／ラジオのみのフォーム編集時はフォント埋め込みを省略（`export.js`・`pages.js`）
   - `.filenote` の保存・読み込み・検証を `file-note/project.js` へ分離し、Base64 デコード高速化と保存時のエラー通知・ロックを追加。`hasAlpha`・`encodeImage` の重複を `compress.js` に統合
   - `compress.js`（`Subtype` の `lookup` 統一、`bitmap.close()` の `finally` 化）、`popup.js`（`import` 先頭移動・連打防止）、`sidebar.js`（エラー文言の重複追記防止）、`editor.css`（未使用セレクタ削除）を整理
-  - 変更したファイル：新規 `file-note/project.js`、`file-note/editor.js`、`file-note/editor.css`、`file-note/pages.js`、`file-note/export.js`、`file-note/compress.js`、`file-note/sidebar.js`、`file-note/popup.js`
+  - Cloudflare の PR プレビュービルド（`wrangler preview`）が通るよう `wrangler.jsonc` に `"previews": {}` を追加
+  - 変更したファイル：新規 `file-note/project.js`、`file-note/editor.js`、`file-note/editor.css`、`file-note/pages.js`、`file-note/export.js`、`file-note/compress.js`、`file-note/sidebar.js`、`file-note/popup.js`、`wrangler.jsonc`
   - 確認：ESLint（エラー・警告なし）、Playwright 全39テスト合格
 
 - 修正：「≒」がPDFで空白・□になる問題（文字ツール・PDF内の入力欄・保存したPDF）

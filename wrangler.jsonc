@@ -3,9 +3,10 @@
 {
   "name": "file-note",
   "compatibility_date": "2025-10-01",
-  // https://file-note.r725cf.workers.dev で公開する（プレビュー用URLは使わない）
+  // https://file-note.r725cf.workers.dev で公開する
   "workers_dev": true,
   "preview_urls": false,
+  "previews": {},
   "assets": {
     "directory": "./File_Note_Chrome_Extension/dist"
   }
