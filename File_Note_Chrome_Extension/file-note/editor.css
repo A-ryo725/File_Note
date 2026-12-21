@@ -190,10 +190,6 @@ input[type='color'] {
   border-radius: 8px;
   margin-top: 24px;
 }
-.privacy {
-  color: #6f829b;
-  font-size: 11px;
-}
 #workspace {
   flex: 1;
   overflow: auto;
@@ -224,11 +220,6 @@ input[type='color'] {
   color: #245de9;
   font-size: 19px;
   font-weight: 700;
-}
-.muted {
-  font-size: 12px;
-  color: #7b8ca4;
-  margin-top: 24px;
 }
 .page-wrap {
   position: relative;
@@ -261,6 +252,9 @@ input[type='color'] {
 .page-overlay[data-tool='pen'],
 .page-overlay[data-tool='highlight'] {
   cursor: crosshair;
+}
+.page-overlay [data-resize] {
+  cursor: nwse-resize;
 }
 footer {
   height: 35px;
@@ -323,9 +317,6 @@ dialog form > div {
   #compressRow {
     font-size: 12px;
   }
-  footer > span:last-child {
-    display: none;
-  }
 }
 .form-layer {
   position: absolute;
@@ -363,10 +354,6 @@ dialog form > div {
 }
 select {
   font: inherit;
-}
-button.danger {
-  color: #b63236;
-  border-color: #e6babc;
 }
 
 #pageStack {
@@ -459,12 +446,6 @@ aside.select-mode {
   font-size: 12px;
   padding: 6px 9px;
 }
-.rail-hint {
-  margin: 0;
-  padding: 2px 14px 10px;
-  color: #66768e;
-  font-size: 11px;
-}
 /* The page list can be folded into a narrow strip, to give the page more room. */
 #railToggle {
   padding: 2px 9px;
@@ -473,6 +454,14 @@ aside.select-mode {
 }
 .rail-header strong {
   margin-right: auto;
+}
+aside.select-mode #settingsPanel {
+  background: white;
+  padding: 12px 14px;
+  border-top: 1px solid #dce3ed;
+  max-height: 48%;
+  overflow: auto;
+  flex-shrink: 0;
 }
 aside.select-mode.collapsed {
   width: 46px;
@@ -484,7 +473,8 @@ aside.collapsed .rail-header {
 aside.collapsed .rail-header strong,
 aside.collapsed #railAppend,
 aside.collapsed .rail-actions,
-aside.collapsed #pageThumbs {
+aside.collapsed #pageThumbs,
+aside.select-mode.collapsed #settingsPanel {
   display: none;
 }
 #pageThumbs {

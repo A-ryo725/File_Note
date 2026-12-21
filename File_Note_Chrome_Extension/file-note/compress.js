@@ -5,13 +5,16 @@ export const MAX_SIDE = 2000;
 
 // Draws at most MAX_SIDE pixels on the long side.
 function toCanvas(bitmap) {
-  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
-  const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return canvas;
+  try {
+    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  } finally {
+    bitmap.close();
+  }
 }
 const toJpeg = (canvas) => canvas.convertToBlob({ type: 'image/jpeg', quality: JPEG_QUALITY });
 
@@ -55,7 +58,7 @@ export async function compressImages(doc) {
 
   const images = context
     .enumerateIndirectObjects()
-    .filter(([, object]) => object instanceof PDFRawStream && object.dict.get(name('Subtype')) === name('Image'));
+    .filter(([, object]) => object instanceof PDFRawStream && object.dict.lookup(name('Subtype')) === name('Image'));
   // A soft mask is an image too, but JPEG artifacts in it would show as dirty edges.
   const softMasks = new Set(images.map(([, stream]) => stream.dict.get(name('SMask'))).filter(Boolean));
   for (const [ref, stream] of images) {
@@ -89,11 +92,21 @@ export async function compressImages(doc) {
   }
 }
 
-function hasAlpha(canvas) {
+export function hasAlpha(canvas) {
   const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
   for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return true;
   return false;
 }
+
+// Photos become JPEG; PNG is kept for transparency and for flat graphics that PNG compresses well.
+export function encodeImage(canvas, type) {
+  if (type === 'image/jpeg') return canvas.toDataURL('image/jpeg', 0.9);
+  const png = canvas.toDataURL('image/png');
+  if (hasAlpha(canvas)) return png;
+  const jpeg = canvas.toDataURL('image/jpeg', 0.9);
+  return jpeg.length < png.length * 0.5 ? jpeg : png;
+}
+
 const readAsDataUrl = (blob) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -107,7 +120,9 @@ export async function recompressDataUrl(dataUrl) {
   try {
     const comma = dataUrl.indexOf(',');
     const type = dataUrl.slice(5, dataUrl.indexOf(';'));
-    const bytes = Uint8Array.from(atob(dataUrl.slice(comma + 1)), (c) => c.charCodeAt(0));
+    const raw = atob(dataUrl.slice(comma + 1));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     const bitmap = await createImageBitmap(new Blob([bytes], { type }));
     const shrunk = Math.max(bitmap.width, bitmap.height) > MAX_SIDE;
     const canvas = toCanvas(bitmap);

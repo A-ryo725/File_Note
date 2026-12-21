@@ -19,6 +19,7 @@ export async function buildPdf({ sources, pages, annotations, dimensions, fontBy
     usedGlyphs = trackGlyphs(font);
   }
   const color = (hex) => rgb(parseInt(hex.slice(1, 3), 16) / 255, parseInt(hex.slice(3, 5), 16) / 255, parseInt(hex.slice(5, 7), 16) / 255);
+  const embeddedImages = new Map();
   const layers = [];
   for (let index = 0; index < annotations.length; index++) {
     const objects = annotations[index];
@@ -38,9 +39,13 @@ export async function buildPdf({ sources, pages, annotations, dimensions, fontBy
           p.drawText(line, { x: o.x, y: height - o.y - o.size - lineIndex * o.size * 1.35, size: o.size, font, color: color(o.color) });
         }
       } else if (o.type === 'image') {
-        // Added photos live in the separate layer document, so compressImages above never sees them.
-        const data = compress ? await recompressDataUrl(o.data) : o.data;
-        const image = data.startsWith('data:image/png') ? await layer.embedPng(data) : await layer.embedJpg(data);
+        let image = embeddedImages.get(o.data);
+        if (!image) {
+          // Added photos live in the separate layer document, so compressImages above never sees them.
+          const data = compress ? await recompressDataUrl(o.data) : o.data;
+          image = data.startsWith('data:image/png') ? await layer.embedPng(data) : await layer.embedJpg(data);
+          embeddedImages.set(o.data, image);
+        }
         p.drawImage(image, { x: o.x, y: height - o.y - o.h, width: o.w, height: o.h });
       } else if (o.type === 'line' || o.type === 'highlight') {
         const [a, b] = o.points;
